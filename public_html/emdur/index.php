@@ -13,4 +13,4 @@ if(time()-($_SESSION['hora']??time())>1800)$_SESSION=[];
 $_SESSION['hora']=time();
 $csrf=$_SESSION['csrf']??=bin2hex(random_bytes(24));
 $priv=dirname(__DIR__,2).'/emdur';
-require "$priv/web.php";
+require "$priv/App/bootstrap.php";
