@@ -133,16 +133,6 @@ final class MovimentoModel
         return $movimento ?: null;
     }
 
-    public static function listarPorPessoa(int $pessoaId)
-    {
-        return q(
-            "SELECT l.* FROM linhas l
-             JOIN movimentos m ON m.id=l.mov
-             WHERE m.tipo='Entrega' AND m.estado='Confirmado' AND m.pessoa=?",
-            $pessoaId
-        );
-    }
-
     public static function listarParaExportacao()
     {
         return q(
