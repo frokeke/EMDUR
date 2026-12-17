@@ -10,7 +10,7 @@ function campo($k,$label,$v='',$type='text',$attr=''){
 function botao($s){echo "<button>$s</button></form>";}
 function topo($titulo){
  global $uid;
- echo "<!doctype html><html lang=pt-BR><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>EMDUR • $titulo</title><link rel=stylesheet href=estilo.css><script defer src=qrcode.js></script><script defer src=ui.js></script><body><header><strong>EMDUR</strong> &nbsp; Segurança do Trabalho";
+ echo "<!doctype html><html lang=pt-BR><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>EMDUR • $titulo</title><link rel=stylesheet href=Assets/Style/estilo.css><script defer src=Assets/Scripts/qrcode.js></script><script defer src=ui.js></script><body><header><strong>EMDUR</strong> &nbsp; Segurança do Trabalho";
  if($uid){echo "<nav>";
  foreach(['inicio'=>'Painel','pessoas'=>'Funcionários','itens'=>'Estoque','novo'=>'Movimentar','historico'=>'Histórico','pendentes'=>'Validações','csv'=>'Exportar CSV','conta'=>'Conta'] as $k=>$v)echo "<a href='?v=$k'>$v</a>";
  form('sair');botao('Sair');echo '</nav>';}
