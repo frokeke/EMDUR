@@ -1,12 +1,13 @@
 <?php
 if(PHP_SAPI!=='cli') exit;
 umask(0077);
-chdir(__DIR__);
+$projectDir=dirname(__DIR__);
+$backupDir=$projectDir.'/copias';
 set_error_handler(function($n,$s){throw new Exception($s);});
 try{
-require 'comum.php';
-if(!is_dir('copias')) mkdir('copias',0700);
-chdir('copias');
+require $projectDir.'/comum.php';
+if(!is_dir($backupDir)&&!mkdir($backupDir,0700,true))throw new Exception('Não foi possível criar o diretório de backups');
+chdir($backupDir);
 $lock=fopen('backup.lock','c');
 if(!flock($lock,LOCK_EX|LOCK_NB))throw new Exception('Backup já em execução');
 $file='emdur-'.date('Ymd-His').'.sql.gz';
@@ -56,6 +57,6 @@ file_put_contents('sucesso',agora());
 if(is_file('erro'))unlink('erro');
 if(in_array('--teste',$argv))echo "OK $file\n";
 }catch(Throwable $e){
- if(is_dir(__DIR__.'/copias'))file_put_contents(__DIR__.'/copias/erro',date('c'));
+ if(isset($backupDir)&&is_dir($backupDir))file_put_contents($backupDir.'/erro',date('c'));
  fwrite(STDERR,"Falha no backup EMDUR. Confira banco, extensões, permissões e espaço. ".$e->getCode()."\n");exit(1);
 }
