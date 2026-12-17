@@ -52,6 +52,11 @@ final class PessoaModel
         q("INSERT INTO pessoas ($colunas) VALUES ($marcadores)", ...array_values($dados));
     }
 
+    public static function contarAtivos(): int
+    {
+        return (int) row('SELECT COUNT(*) AS total FROM pessoas WHERE ativo=1')['total'];
+    }
+
     public static function atualizarPin(int $id, string $pinHash): void
     {
         q('UPDATE pessoas SET pin=? WHERE id=?', $pinHash, $id);
