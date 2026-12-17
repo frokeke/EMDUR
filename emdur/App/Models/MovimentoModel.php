@@ -155,6 +155,29 @@ final class MovimentoModel
         );
     }
 
+    public static function listarResumo(string $filtro = '1', array $parametros = [])
+    {
+        return q(
+            "SELECT m.id,m.data,m.tipo,m.estado,p.nome
+             FROM movimentos m
+             LEFT JOIN pessoas p ON p.id=m.pessoa
+             WHERE $filtro
+             ORDER BY m.id DESC",
+            ...$parametros
+        );
+    }
+
+    public static function listarEntregasConfirmadasPorPessoa(int $pessoaId)
+    {
+        return q(
+            "SELECT l.*
+             FROM linhas l
+             JOIN movimentos m ON m.id=l.mov
+             WHERE m.tipo='Entrega' AND m.estado='Confirmado' AND m.pessoa=?",
+            $pessoaId
+        );
+    }
+
     public static function contarPendentes(): int
     {
         return (int) row("SELECT COUNT(*) AS total FROM movimentos WHERE estado='Pendente'")['total'];
