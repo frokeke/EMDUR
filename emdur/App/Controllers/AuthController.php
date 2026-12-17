@@ -17,13 +17,13 @@ final class AuthController
             return;
         }
 
-        $primeiroAcesso = !row('SELECT id FROM operadores LIMIT 1');
+        $primeiroAcesso = !OperadorModel::existeAlgum();
 
         if ($action === 'login') {
             self::registrarTentativa($ip);
 
             exigir(
-                (int) row('SELECT n FROM tentativas WHERE ip=?', $ip)['n'] <= 8,
+                TentativaModel::contarPorIp($ip) <= 8,
                 'Aguarde 15 minutos.'
             );
 
@@ -31,17 +31,14 @@ final class AuthController
                 self::cadastrarAdministradorInicial($config);
             }
 
-            $operador = row(
-                'SELECT * FROM operadores WHERE login=?',
-                p('login')
-            );
+            $operador = OperadorModel::buscarPorLogin(p('login'));
 
             exigir(
                 $operador && password_verify(p('senha'), $operador['senha']),
                 'Login ou senha inválidos.'
             );
 
-            q('DELETE FROM tentativas WHERE ip=?', $ip);
+            TentativaModel::limparPorIp($ip);
 
             session_regenerate_id(true);
             $_SESSION = [
@@ -58,18 +55,7 @@ final class AuthController
 
     private static function registrarTentativa(string $ip): void
     {
-        $agora = time();
-
-        q(
-            'INSERT INTO tentativas VALUES (?,1,?)
-             ON DUPLICATE KEY UPDATE
-                n=IF(ate<? ,1,n+1),
-                ate=IF(ate<? ,VALUES(ate),ate)',
-            $ip,
-            $agora + 900,
-            $agora,
-            $agora
-        );
+        TentativaModel::registrar($ip);
     }
 
     private static function cadastrarAdministradorInicial(array $config): void
@@ -88,8 +74,7 @@ final class AuthController
             'Informe login e senha de 12 a 72 bytes.'
         );
 
-        q(
-            'INSERT INTO operadores VALUES (1,?,?)',
+        OperadorModel::cadastrarInicial(
             p('login'),
             password_hash(p('senha'), PASSWORD_DEFAULT)
         );
