@@ -25,7 +25,7 @@ function saldoEntrega($id,$item){
 }
 function lista($where='1',$args=[]){
  echo '<table><tr><th>Data<th>Operação<th>Funcionário<th>Situação<th>Detalhes';
- foreach(q("SELECT m.id,m.data,m.tipo,m.estado,p.nome FROM movimentos m LEFT JOIN pessoas p ON p.id=m.pessoa WHERE $where ORDER BY m.id DESC",...$args) as $r)
+ foreach(MovimentoModel::listarResumo($where,$args) as $r)
  echo '<tr><td>'.h($r['data']).'<td>'.h($r['tipo']).'<td>'.h($r['nome']).'<td>'.h($r['estado'])."<td><a href='?v=doc&id={$r['id']}'>Abrir #{$r['id']}</a>";
  echo '</table>';
 }
@@ -144,7 +144,7 @@ if(isset($campos[$v])){
  if($id&&$emp){
  echo '<h2>'.h($r['nome']).'</h2><p>'.h($r['matricula'].' • '.$r['setor'].' • '.$r['cargo']).'</p><button class=print>Imprimir ficha / PDF</button>';
  echo '<h3>Em posse</h3>';
- foreach(q("SELECT l.* FROM linhas l JOIN movimentos m ON m.id=l.mov WHERE m.tipo='Entrega' AND m.estado='Confirmado' AND m.pessoa=?",$id) as $l)
+ foreach(MovimentoModel::listarEntregasConfirmadasPorPessoa($id) as $l)
  if($rem=saldoEntrega($l['mov'],$l['item']))echo '<p>'.$rem.' × '.h($l['descricao']).'</p>';
  lista('m.pessoa=?',[$id]);echo '<details><summary>Redefinir PIN e invalidar links</summary>';form('pin');campo('atual','Senha do administrador','','password','required');botao('Apagar PIN');echo '</details>';exit;
  }
@@ -203,7 +203,7 @@ if(isset($campos[$v])){
 }else{
  topo('Controle de materiais');
  echo '<div class=grid>';
- foreach(['Funcionários ativos'=>['pessoas',row('SELECT COUNT(*) AS total FROM pessoas WHERE ativo=1')['total']],'Itens no mínimo ou abaixo'=>['itens',ItemModel::contarNoMinimoOuAbaixo()],'Cautelas pendentes'=>['pendentes',MovimentoModel::contarPendentes()]] as $label=>[$url,$total])
+ foreach(['Funcionários ativos'=>['pessoas',PessoaModel::contarAtivos()],'Itens no mínimo ou abaixo'=>['itens',ItemModel::contarNoMinimoOuAbaixo()],'Cautelas pendentes'=>['pendentes',MovimentoModel::contarPendentes()]] as $label=>[$url,$total])
  echo "<a href='?v=$url'><b>$total</b>$label</a>";
  echo '</div>';
  $s=__DIR__.'/copias/sucesso';
