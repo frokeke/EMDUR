@@ -10,18 +10,18 @@ function anexo($k,$foto=false){
  exigir(in_array($mime,['image/png','image/jpeg'])||(!$foto&&$mime==='application/pdf'),'Use JPG, PNG ou PDF (somente imagem para selfie).');
  return [file_get_contents($f['tmp_name']),$mime];
 }
-function linhas($id){return q('SELECT * FROM linhas WHERE mov=? ORDER BY item',$id)->fetchAll();}
+function linhas($id){return LinhaModel::listarPorMovimento((int)$id);}
 function baixa($m,$file,$mime,$foto=null,$assinatura=false){
  global $ip;
  $id=$m['id'];
  foreach(linhas($id) as $l){
- exigir(q('UPDATE itens SET saldo=saldo-? WHERE id=? AND saldo>=?',$l['qtd'],$l['item'],$l['qtd'])->rowCount(),'Saldo insuficiente. Verifique o estoque.');
+ exigir(ItemModel::atualizarSaldoSeDisponivel((int)$l['item'],(int)$l['qtd']),'Saldo insuficiente. Verifique o estoque.');
  }
  $reg=json_encode(['ip'=>$ip,'via'=>$assinatura?'PIN e assinatura':'comprovante','sha256'=>hash('sha256',$file),'foto'=>$foto?hash('sha256',$foto):null,'itens'=>linhas($id)],JSON_UNESCAPED_UNICODE);
- q("UPDATE movimentos SET estado='Confirmado',arquivo=?,mime=?,foto=?,validado=?,token=NULL,registro=? WHERE id=?",$file,$mime,$foto,agora(),$reg,$id);
+ MovimentoModel::confirmarRecebimento((int)$id,$file,$mime,$foto,$reg);
 }
 function saldoEntrega($id,$item){
- return (int)row("SELECT l.qtd-COALESCE((SELECT SUM(d.qtd) FROM linhas d JOIN movimentos m ON m.id=d.mov WHERE m.origem=l.mov AND d.item=l.item),0) restante FROM linhas l WHERE mov=? AND item=?",$id,$item)['restante'];
+ return LinhaModel::saldoRestanteDaEntrega((int)$id,(int)$item);
 }
 function lista($where='1',$args=[]){
  echo '<table><tr><th>Data<th>Operação<th>Funcionário<th>Situação<th>Detalhes';
@@ -33,15 +33,20 @@ $uid=0;
 try{
 require __DIR__.'/comum.php';
 require_once __DIR__.'/App/Views/helpers.php';
-require_once __DIR__.'/App/Controllers/AuthController.php';
 require_once __DIR__.'/App/Models/PessoaModel.php';
+require_once __DIR__.'/App/Models/ItemModel.php';
+require_once __DIR__.'/App/Models/OperadorModel.php';
+require_once __DIR__.'/App/Models/TentativaModel.php';
+require_once __DIR__.'/App/Models/MovimentoModel.php';
+require_once __DIR__.'/App/Models/LinhaModel.php';
+require_once __DIR__.'/App/Controllers/AuthController.php';
 $id=(int)($_GET['id']??0);$v=$_GET['v']??'inicio';$a=p('a');
 $ip=$_SERVER['REMOTE_ADDR'];
 $token=(string)($_GET['assinar']??'');
 if($_SERVER['REQUEST_METHOD']==='POST')exigir(hash_equals($csrf,p('csrf')),'Sessão expirada. Reabra a página.');
 if($token!==''){
  $db->beginTransaction();
- $m=row("SELECT id,pessoa,nota FROM movimentos WHERE token=? AND expira>? AND falhas<5 AND estado='Pendente' FOR UPDATE",hash('sha256',$token),time());
+ $m=MovimentoModel::buscarTokenPendente(hash('sha256',$token));
  exigir($m,'Link vencido, usado ou bloqueado.');
  $e=PessoaModel::buscarPorId((int)$m['pessoa'],true);
  exigir($e['ativo'],'Cadastro inativo.');
@@ -50,7 +55,7 @@ if($token!==''){
  exigir(preg_match($e['sal']?'/^[0-9]{4,8}$/D':'/^[0-9]{6,10}$/D',$pin),'Use de 6 a 10 números.');
  if($e['pin']){
  $ok=$e['sal']?hash_equals($e['pin'],hash_pbkdf2('sha256',$pin,hex2bin($e['sal']),600000)):password_verify($pin,$e['pin']);
- if(!$ok){q('UPDATE movimentos SET falhas=falhas+1 WHERE id=?',$m['id']);$db->commit();throw new DomainException('PIN incorreto.');}
+ if(!$ok){MovimentoModel::registrarFalha((int)$m['id']);$db->commit();throw new DomainException('PIN incorreto.');}
  }else{
  exigir($pin===p('repetir'),'Os PINs devem ser iguais.');
  PessoaModel::atualizarPin((int)$e['id'],password_hash($pin,PASSWORD_DEFAULT));
@@ -77,41 +82,40 @@ if($a){
  if(isset($campos[$a])){
  $keys=array_keys($campos[$a]);$values=array_map('p',$keys);
  exigir($values[0]!==''&&$values[1]!==''&&($a==='itens'?ctype_digit(p('minimo')):in_array(p('ativo'),['0','1'],true)));
- $set=implode('=?,',$keys).'=?';
- if($id){$values[]=$id;q("UPDATE $a SET $set WHERE id=?",...$values);}
- else q("INSERT INTO $a SET $set",...$values);
+ $dados=array_combine($keys,$values);
+ if($a==='pessoas')PessoaModel::salvar($dados,$id?:null);
+ else ItemModel::salvar($dados,$id?:null);
  $dest="?v=$a";
  }elseif($a==='senha'||$a==='pin'){
- exigir(password_verify(p('atual'),row('SELECT senha FROM operadores WHERE id=?',$uid)['senha']),'Senha inválida.');
- if($a==='pin'){PessoaModel::limparPin($id);q('UPDATE movimentos SET token=NULL WHERE pessoa=?',$id);}
- else{exigir(strlen(p('nova'))>=12&&strlen(p('nova'))<=72);q('UPDATE operadores SET senha=? WHERE id=?',password_hash(p('nova'),PASSWORD_DEFAULT),$uid);}
+ exigir(password_verify(p('atual'),OperadorModel::buscarSenha((int)$uid)??''),'Senha inválida.');
+ if($a==='pin'){PessoaModel::limparPin($id);MovimentoModel::invalidarTokensDaPessoa($id);}
+ else{exigir(strlen(p('nova'))>=12&&strlen(p('nova'))<=72);OperadorModel::atualizarSenha((int)$uid,password_hash(p('nova'),PASSWORD_DEFAULT));}
  }elseif(in_array($a,['Entrada','Entrega','Devolução'])){
  $pessoa=null;$origem=null;$nota=p('nota');
  if(!$origem&&$a!=='Devolução')exigir(p('fim'),'Formulário incompleto. Ative o JavaScript ou confira os limites do PHP.');
  if($a==='Entrega'){
- $pessoa=(int)p('pessoa');exigir(row('SELECT id FROM pessoas WHERE ativo=1 AND id=? FOR UPDATE',$pessoa),'Selecione um funcionário ativo.');
+ $pessoa=(int)p('pessoa');$funcionario=PessoaModel::buscarPorId($pessoa,true);exigir($funcionario&&$funcionario['ativo'],'Selecione um funcionário ativo.');
  }
  if($a==='Devolução'){
- $origem=$id;$o=row("SELECT pessoa FROM movimentos WHERE id=? AND tipo='Entrega' AND estado='Confirmado' FOR UPDATE",$id);exigir($o&&$nota,'Informe o motivo.');$pessoa=$o['pessoa'];
+ $origem=$id;$o=MovimentoModel::buscarEntregaConfirmada($id);exigir($o&&$nota,'Informe o motivo.');$pessoa=$o['pessoa'];
  }
- q('INSERT INTO movimentos(tipo,estado,pessoa,origem,data,operador,nota) VALUES(?,?,?,?,?,?,?)',$a,$a==='Entrega'?'Pendente':'Confirmado',$pessoa,$origem,agora(),$uid,$nota);
- $mid=(int)$db->lastInsertId();$n=0;
+ $mid=MovimentoModel::criar($a,$a==='Entrega'?'Pendente':'Confirmado',$pessoa,$origem,agora(),(int)$uid,$nota);$n=0;
  foreach($_POST['qtd']??[] as $key=>$val){
  if($val===''||$val==='0')continue;
  exigir(ctype_digit($val)&&$val>0&&$val<=1000000);
- $i=row('SELECT * FROM itens WHERE id=? FOR UPDATE',$key);exigir($i);
+ $i=ItemModel::buscarPorId((int)$key,true);exigir($i);
  if($origem)exigir($val<=saldoEntrega($origem,$key),'Quantidade superior ao saldo entregue.');
  if($a==='Entrega')exigir($val<=$i['saldo'],'Quantidade indisponível.');
- else q('UPDATE itens SET saldo=saldo+? WHERE id=?',$val,$key);
+ else ItemModel::adicionarSaldo((int)$key,(int)$val);
  $desc="{$i['codigo']} · {$i['nome']} ({$i['unidade']}) · {$i['marca']} · CA {$i['ca']} · Tam. {$i['tamanho']} · Lote {$i['lote']}";
- q('INSERT INTO linhas VALUES (?,?,?,?)',$mid,$key,$val,$desc);$n++;
+ LinhaModel::inserir($mid,(int)$key,(int)$val,$desc);$n++;
  }
  exigir($n<=50,'Selecione até 50 itens.');exigir($n,'Preencha pelo menos uma quantidade.');$dest="?v=doc&id=$mid";
  }else{
- $m=row("SELECT id FROM movimentos WHERE id=? AND estado='Pendente' FOR UPDATE",$id);exigir($m,'Cautela indisponível.');
- if($a==='cancelar')q("UPDATE movimentos SET estado='Cancelado',token=NULL WHERE id=?",$id);
+ $m=MovimentoModel::buscarPendente($id);exigir($m,'Cautela indisponível.');
+ if($a==='cancelar')MovimentoModel::cancelar($id);
  elseif($a==='gerar'){
- $t=bin2hex(random_bytes(32));q('UPDATE movimentos SET token=?,expira=?,falhas=0 WHERE id=?',hash('sha256',$t),time()+600,$id);$_SESSION['link'][$id]=$t;
+ $t=bin2hex(random_bytes(32));MovimentoModel::gerarToken($id,hash('sha256',$t),time()+600);$_SESSION['link'][$id]=$t;
  }elseif($a==='confirmar'){[$file,$mime]=anexo('arquivo');baixa($m,$file,$mime);}
  else exigir(false);
  $dest="?v=doc&id=$id";
@@ -119,7 +123,7 @@ if($a){
  $db->commit();ir($dest);
 }
 if($v==='arquivo'||$v==='foto'){
- $r=row("SELECT $v AS dados,mime FROM movimentos WHERE id=?",$id);exigir($r&&!empty($r['dados']));
+ $r=MovimentoModel::buscarArquivo($id,$v);exigir($r&&!empty($r['dados']));
  $mime=$v==='foto'?(new finfo(FILEINFO_MIME_TYPE))->buffer($r['dados']):$r['mime'];
  header("Content-Type: $mime");header('Content-Disposition: '.($mime==='application/pdf'?'attachment':'inline')."; filename=$v-$id.".explode('/',$mime)[1]);exit($r['dados']);
 }
@@ -127,12 +131,12 @@ if($v==='csv'){
  header('Content-Type: text/csv; charset=utf-8');header('Content-Disposition: attachment; filename=fichas.csv');
  $f=fopen('php://output','w');echo "\xEF\xBB\xBF";
  fputcsv($f,['Nome','Matrícula','Setor','Movimento','Origem','Data','Tipo','Estado','Item','Quantidade','Observação'],';','"','');
- foreach(q("SELECT p.nome,p.matricula,p.setor,m.id,m.origem,m.data,m.tipo,m.estado,l.descricao,l.qtd,m.nota FROM pessoas p LEFT JOIN movimentos m ON m.pessoa=p.id LEFT JOIN linhas l ON l.mov=m.id ORDER BY p.nome,m.id") as $r)
+ foreach(MovimentoModel::listarParaExportacao() as $r)
  fputcsv($f,array_map(fn($s)=>preg_match('/^[\s]*[=+@-]/u',(string)$s)?"'".$s:$s,$r),';','"','');
  exit;
 }
 if(isset($campos[$v])){
- $emp=$v==='pessoas';$r=$id?($emp?PessoaModel::buscarPorId($id):row("SELECT * FROM $v WHERE id=?",$id)):['ativo'=>1,'minimo'=>0];
+ $emp=$v==='pessoas';$r=$id?($emp?PessoaModel::buscarPorId($id):ItemModel::buscarPorId($id)):['ativo'=>1,'minimo'=>0];
  exigir($r);topo($emp?'Funcionários':'Estoque');
  echo '<details '.($id?'open':'').'><summary>'.($id?'Editar cadastro':'+ Novo cadastro').'</summary>';form($v);
  $j=0;foreach($campos[$v] as $k=>$label)campo($k,$label,$r[$k]??'','text',$j++<2?'required':'');
@@ -145,7 +149,7 @@ if(isset($campos[$v])){
  lista('m.pessoa=?',[$id]);echo '<details><summary>Redefinir PIN e invalidar links</summary>';form('pin');campo('atual','Senha do administrador','','password','required');botao('Apagar PIN');echo '</details>';exit;
  }
  echo '<input id=busca placeholder="Pesquisar nesta lista"><table><tr><th>Nome<th>'.($emp?'Matrícula<th>Setor<th>Situação':'Código<th>Marca / CA / Tam. / Lote<th>Saldo / Mínimo').'<th>Ação';
- foreach(($emp?PessoaModel::listarTodos():q("SELECT * FROM $v ORDER BY nome")) as $x){
+ foreach(($emp?PessoaModel::listarTodos():ItemModel::listarTodos()) as $x){
  echo '<tr><td>'.h($x['nome']).'<td>';
  if($emp)echo h($x['matricula']).'<td>'.h($x['setor']).'<td>'.($x['ativo']?'Ativo':'Inativo');
  else echo h($x['codigo']).'<td>'.h(implode(' / ',[$x['marca'],$x['ca'],$x['tamanho'],$x['lote']])).'<td class="'.($x['saldo']<=$x['minimo']?'alerta':'').'">'.$x['saldo'].' / '.$x['minimo'].' '.h($x['unidade']);
@@ -162,10 +166,10 @@ if(isset($campos[$v])){
  echo '</select></label>';
  }
  campo('nota','Observação');echo '<input id=busca placeholder="Buscar item"><table><tr><th>Material<th>Saldo<th>Quantidade';
- foreach(q('SELECT * FROM itens ORDER BY nome') as $r)echo '<tr><td>'.h(implode(' · ',[$r['codigo'],$r['nome'],$r['marca'],$r['tamanho'],$r['lote']]))."<td>{$r['saldo']}<td><input type=number min=0 data-item='{$r['id']}' name='qtd[{$r['id']}]'>";
+ foreach(ItemModel::listarTodos() as $r)echo '<tr><td>'.h(implode(' · ',[$r['codigo'],$r['nome'],$r['marca'],$r['tamanho'],$r['lote']]))."<td>{$r['saldo']}<td><input type=number min=0 data-item='{$r['id']}' name='qtd[{$r['id']}]'>";
  echo '</table><input type=hidden name=fim value=1>';botao($ent?'Emitir cautela':'Registrar entrada');
 }elseif($v==='doc'){
- $m=row('SELECT m.*,p.nome,p.matricula,p.setor,o.login FROM movimentos m LEFT JOIN pessoas p ON p.id=m.pessoa JOIN operadores o ON m.operador=o.id WHERE m.id=?',$id);
+ $m=MovimentoModel::buscarDetalhes($id);
  exigir($m);$ent=$m['tipo']==='Entrega';topo(($ent?'Termo de cautela':$m['tipo'])." #$id");
  echo '<p>'.h($m['data'].' • '.$m['estado'].' • Operador '.$m['login']).'</p>';
  if($m['pessoa'])echo "<a href='?v=pessoas&id={$m['pessoa']}'>".h($m['nome'].' • '.$m['matricula'].' • '.$m['setor']).'</a>';
@@ -199,8 +203,8 @@ if(isset($campos[$v])){
 }else{
  topo('Controle de materiais');
  echo '<div class=grid>';
- foreach(['Funcionários ativos'=>['pessoas','pessoas WHERE ativo=1'],'Itens no mínimo ou abaixo'=>['itens','itens WHERE saldo<=minimo'],'Cautelas pendentes'=>['pendentes',"movimentos WHERE estado='Pendente'"]] as $label=>[$url,$table])
- echo "<a href='?v=$url'><b>".row("SELECT COUNT(*) n FROM $table")['n']."</b>$label</a>";
+ foreach(['Funcionários ativos'=>['pessoas',row('SELECT COUNT(*) AS total FROM pessoas WHERE ativo=1')['total']],'Itens no mínimo ou abaixo'=>['itens',ItemModel::contarNoMinimoOuAbaixo()],'Cautelas pendentes'=>['pendentes',MovimentoModel::contarPendentes()]] as $label=>[$url,$total])
+ echo "<a href='?v=$url'><b>$total</b>$label</a>";
  echo '</div>';
  $s=__DIR__.'/copias/sucesso';
  $ok=is_file($s)&&filemtime($s)>time()-93600&&!is_file(__DIR__.'/copias/erro')&&glob(__DIR__.'/copias/emdur-*.sql.gz');
