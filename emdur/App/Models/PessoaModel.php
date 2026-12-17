@@ -31,6 +31,27 @@ final class PessoaModel
         return q('SELECT * FROM pessoas WHERE ativo=1 ORDER BY nome');
     }
 
+    public static function salvar(array $dados, ?int $id = null): void
+    {
+        $camposPermitidos = [
+            'nome', 'matricula', 'setor', 'cargo', 'calcado',
+            'calca', 'camisa', 'admissao', 'desligamento', 'ativo',
+        ];
+
+        $dados = array_intersect_key($dados, array_flip($camposPermitidos));
+        $nomes = array_keys($dados);
+
+        if ($id !== null) {
+            $atualizacoes = implode('=?,', $nomes) . '=?';
+            q("UPDATE pessoas SET $atualizacoes WHERE id=?", ...array_merge(array_values($dados), [$id]));
+            return;
+        }
+
+        $colunas = implode(',', $nomes);
+        $marcadores = implode(',', array_fill(0, count($nomes), '?'));
+        q("INSERT INTO pessoas ($colunas) VALUES ($marcadores)", ...array_values($dados));
+    }
+
     public static function atualizarPin(int $id, string $pinHash): void
     {
         q('UPDATE pessoas SET pin=? WHERE id=?', $pinHash, $id);
