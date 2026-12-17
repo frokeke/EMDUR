@@ -34,6 +34,7 @@ try{
 require __DIR__.'/comum.php';
 require_once __DIR__.'/App/Views/helpers.php';
 require_once __DIR__.'/App/Controllers/AuthController.php';
+require_once __DIR__.'/App/Models/PessoaModel.php';
 $id=(int)($_GET['id']??0);$v=$_GET['v']??'inicio';$a=p('a');
 $ip=$_SERVER['REMOTE_ADDR'];
 $token=(string)($_GET['assinar']??'');
@@ -42,7 +43,7 @@ if($token!==''){
  $db->beginTransaction();
  $m=row("SELECT id,pessoa,nota FROM movimentos WHERE token=? AND expira>? AND falhas<5 AND estado='Pendente' FOR UPDATE",hash('sha256',$token),time());
  exigir($m,'Link vencido, usado ou bloqueado.');
- $e=row('SELECT * FROM pessoas WHERE id=? FOR UPDATE',$m['pessoa']);
+ $e=PessoaModel::buscarPorId((int)$m['pessoa'],true);
  exigir($e['ativo'],'Cadastro inativo.');
  if($a==='assinar'){
  $pin=p('pin');
@@ -52,7 +53,7 @@ if($token!==''){
  if(!$ok){q('UPDATE movimentos SET falhas=falhas+1 WHERE id=?',$m['id']);$db->commit();throw new DomainException('PIN incorreto.');}
  }else{
  exigir($pin===p('repetir'),'Os PINs devem ser iguais.');
- q('UPDATE pessoas SET pin=? WHERE id=?',password_hash($pin,PASSWORD_DEFAULT),$e['id']);
+ PessoaModel::atualizarPin((int)$e['id'],password_hash($pin,PASSWORD_DEFAULT));
  }
  $sig=base64_decode(substr(p('desenho'),22),true);
  exigir(p('aceito')&&$sig&&strlen($sig)<500000&&(@getimagesizefromstring($sig)[2]??0)===IMAGETYPE_PNG,'Confira a assinatura e o aceite.');
@@ -82,7 +83,7 @@ if($a){
  $dest="?v=$a";
  }elseif($a==='senha'||$a==='pin'){
  exigir(password_verify(p('atual'),row('SELECT senha FROM operadores WHERE id=?',$uid)['senha']),'Senha inválida.');
- if($a==='pin'){q("UPDATE pessoas SET pin='',sal='' WHERE id=?",$id);q('UPDATE movimentos SET token=NULL WHERE pessoa=?',$id);}
+ if($a==='pin'){PessoaModel::limparPin($id);q('UPDATE movimentos SET token=NULL WHERE pessoa=?',$id);}
  else{exigir(strlen(p('nova'))>=12&&strlen(p('nova'))<=72);q('UPDATE operadores SET senha=? WHERE id=?',password_hash(p('nova'),PASSWORD_DEFAULT),$uid);}
  }elseif(in_array($a,['Entrada','Entrega','Devolução'])){
  $pessoa=null;$origem=null;$nota=p('nota');
@@ -131,7 +132,7 @@ if($v==='csv'){
  exit;
 }
 if(isset($campos[$v])){
- $emp=$v==='pessoas';$r=$id?row("SELECT * FROM $v WHERE id=?",$id):['ativo'=>1,'minimo'=>0];
+ $emp=$v==='pessoas';$r=$id?($emp?PessoaModel::buscarPorId($id):row("SELECT * FROM $v WHERE id=?",$id)):['ativo'=>1,'minimo'=>0];
  exigir($r);topo($emp?'Funcionários':'Estoque');
  echo '<details '.($id?'open':'').'><summary>'.($id?'Editar cadastro':'+ Novo cadastro').'</summary>';form($v);
  $j=0;foreach($campos[$v] as $k=>$label)campo($k,$label,$r[$k]??'','text',$j++<2?'required':'');
@@ -144,7 +145,7 @@ if(isset($campos[$v])){
  lista('m.pessoa=?',[$id]);echo '<details><summary>Redefinir PIN e invalidar links</summary>';form('pin');campo('atual','Senha do administrador','','password','required');botao('Apagar PIN');echo '</details>';exit;
  }
  echo '<input id=busca placeholder="Pesquisar nesta lista"><table><tr><th>Nome<th>'.($emp?'Matrícula<th>Setor<th>Situação':'Código<th>Marca / CA / Tam. / Lote<th>Saldo / Mínimo').'<th>Ação';
- foreach(q("SELECT * FROM $v ORDER BY nome") as $x){
+ foreach(($emp?PessoaModel::listarTodos():q("SELECT * FROM $v ORDER BY nome")) as $x){
  echo '<tr><td>'.h($x['nome']).'<td>';
  if($emp)echo h($x['matricula']).'<td>'.h($x['setor']).'<td>'.($x['ativo']?'Ativo':'Inativo');
  else echo h($x['codigo']).'<td>'.h(implode(' / ',[$x['marca'],$x['ca'],$x['tamanho'],$x['lote']])).'<td class="'.($x['saldo']<=$x['minimo']?'alerta':'').'">'.$x['saldo'].' / '.$x['minimo'].' '.h($x['unidade']);
@@ -157,7 +158,7 @@ if(isset($campos[$v])){
  form($ent?'Entrega':'Entrada');
  if($ent){
  echo '<label>Funcionário<select name=pessoa required><option value="">Selecione</option>';
- foreach(q('SELECT * FROM pessoas WHERE ativo=1 ORDER BY nome') as $r)echo "<option value='{$r['id']}'>".h($r['nome'].' • '.$r['matricula']).'</option>';
+ foreach(PessoaModel::listarAtivos() as $r)echo "<option value='{$r['id']}'>".h($r['nome'].' • '.$r['matricula']).'</option>';
  echo '</select></label>';
  }
  campo('nota','Observação');echo '<input id=busca placeholder="Buscar item"><table><tr><th>Material<th>Saldo<th>Quantidade';
