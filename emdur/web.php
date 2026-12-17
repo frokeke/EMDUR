@@ -45,6 +45,7 @@ function lista($where='1',$args=[]){
 $uid=0;
 try{
 require __DIR__.'/comum.php';
+require_once __DIR__.'/App/Controllers/AuthController.php';
 $id=(int)($_GET['id']??0);$v=$_GET['v']??'inicio';$a=p('a');
 $ip=$_SERVER['REMOTE_ADDR'];
 $token=(string)($_GET['assinar']??'');
@@ -79,24 +80,7 @@ if($token!==''){
  botao('Assinar e confirmar');exit;
 }
 $uid=$_SESSION['uid']??0;
-if(!$uid){
- $primeiro=!row('SELECT id FROM operadores LIMIT 1');
- if($a==='login'){
- q('INSERT INTO tentativas VALUES (?,1,?) ON DUPLICATE KEY UPDATE n=IF(ate<?,1,n+1),ate=IF(ate<?,VALUES(ate),ate)',$ip,time()+900,time(),time());
- exigir(row('SELECT n FROM tentativas WHERE ip=?',$ip)['n']<=8,'Aguarde 15 minutos.');
- if($primeiro){
- exigir(strlen($c['ativacao']??'')>=32&&!str_starts_with($c['ativacao'],'TROQUE')&&hash_equals($c['ativacao'],p('chave')),'Confira a chave de ativação.');
- exigir(p('login')&&strlen(p('senha'))>=12&&strlen(p('senha'))<=72,'Informe login e senha de 12 a 72 bytes.');
- q('INSERT INTO operadores VALUES (1,?,?)',p('login'),password_hash(p('senha'),PASSWORD_DEFAULT));
- }
- $u=row('SELECT * FROM operadores WHERE login=?',p('login'));
- exigir($u&&password_verify(p('senha'),$u['senha']),'Login ou senha inválidos.');
- q('DELETE FROM tentativas WHERE ip=?',$ip);session_regenerate_id(true);$_SESSION=['uid'=>$u['id'],'hora'=>time()];ir();
- }
- topo($primeiro?'Cadastrar administrador':'Acesso ao estoque');form('login');
- if($primeiro)campo('chave','Chave de ativação','','password','required');
- campo('login','Usuário','','text','required');campo('senha',$primeiro?'Senha de pelo menos 12 caracteres':'Senha','','password','required');botao('Entrar');exit;
-}
+AuthController::handle($a, $ip, $c);
 $campos=['pessoas'=>['nome'=>'Nome','matricula'=>'Matrícula','setor'=>'Setor','cargo'=>'Função','calcado'=>'Calçado','calca'=>'Calça','camisa'=>'Camisa','admissao'=>'Admissão','desligamento'=>'Desligamento','ativo'=>'Ativo (1 ou 0)'],'itens'=>['nome'=>'Descrição','codigo'=>'Código','categoria'=>'Categoria','unidade'=>'Unidade','minimo'=>'Estoque mínimo','marca'=>'Marca','ca'=>'CA','tamanho'=>'Tamanho','lote'=>'Lote']];
 if($a){
  if($a==='sair'){session_destroy();ir();}
